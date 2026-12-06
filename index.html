@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mood Tracker & Playlist · Promed</title>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="bg-default">
+
+  <!-- PAGE 1: START PAGE -->
+  <section id="startPage" class="page start-page active">
+    <div class="start-hero">
+      <h1>Hi! How was your day?</h1>
+      <p class="start-desc">
+        Detect your facial expression through the camera and listen to a curation of original songs by Media Production UI students tailored to your mood today!
+      </p>
+      <button id="startBtn" class="btn-start">Start</button>
+    </div>
+  </section>
+
+  <!-- PAGE 2: CAMERA & MUSIC OUTPUT PAGE -->
+  <section id="scannerPage" class="page scanner-page">
+    <div class="main-wrapper">
+      <div class="top-bar">
+        <button id="backBtn" class="btn-ghost">Back</button>
+        <div class="action-group">
+          <button id="manualPlayBtn" class="btn-action" hidden>Play Song</button>
+          <button id="stopAudioBtn" class="btn-action" hidden>Stop Music</button>
+          <button id="resetBtn" class="btn-action" hidden>Retest</button>
+        </div>
+      </div>
+
+      <div class="content-grid">
+        <div class="card">
+          <div id="cam"></div>
+          <div id="label">Lemme check ur mood rn</div>
+          <div class="hold-track" id="holdTrack" hidden>
+            <div class="hold-fill" id="holdFill"></div>
+          </div>
+          <div id="debugHint" class="debug-hint"></div>
+        </div>
+
+        <div class="card">
+          <div id="stage">
+            <span class="hint">We have something for you...</span>
+            <div class="big" id="big" hidden></div>
+            <img id="pic" hidden alt="">
+          </div>
+
+          <div class="playlist-container">
+            <div id="playlist-header" class="playlist-title" hidden>Rekomendasi Playlist</div>
+            <div id="song-list"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+  
+  <script>
+    const MODEL = "https://teachablemachine.withgoogle.com/models/oB4jT9u2G/"; 
+    const THRESHOLD = 0.8, TIRED_THRESHOLD = 0.62, COOLDOWN = 1500, HOLD_DURATION = 1000, TIRED_HOLD = 650;
+
+    const RESPONSES = {
+      "Happy": {
+        text: "You seem so happy today!",
+        bgClass: "bg-happy",
+        stageColor: "rgba(120, 35, 65, 0.55)",
+        image: "happy.jpg",        
+        soundType: "happy",
+        playlistTitle: "HERE'S A HAPPY SONG FOR YOU",
+        songs: [
+          { title: "Asa Asmara", artist: "Baila TSP", audioSrc: "Asa Asmara - Baila TSP.mp3" },
+          { title: "Bother", artist: "The Jorts", audioSrc: "Bother - The Jorts.mp3" },
+          { title: "Ever", artist: "Arteeich", audioSrc: "Ever - Arteeich.mp3" },
+          { title: "Just for the Night", artist: "NOTZ", audioSrc: "Just for the Night - NOTZ.mp3" },
+          { title: "Nekat", artist: "Tingz", audioSrc: "Nekat - Tingz.mp3" },
+          { title: "Sike", artist: "Arteeich", audioSrc: "Sike - Arteeich.mp3" },
+          { title: "Tebar Pesona", artist: "SITIPop!", audioSrc: "Tebar Pesona - SITIPop!.mp3" },
+          { title: "U", artist: "Arteeich", audioSrc: "U - Arteeich.mp3" }
+        ]
+      },
+      "Sad": {
+        text: "Don't worry, everything is gonna be okay",
+        bgClass: "bg-sad",
+        stageColor: "rgba(8, 47, 102, 0.55)",
+        image: "sad.jpg",
+        soundType: "sad",
+        playlistTitle: "HERE'S A SAD SONG FOR YOU",
+        songs: [
+          { title: "Alleen", artist: "Secret Hideaway", audioSrc: "Alleen - Secret Hideaway.mp3" },
+          { title: "Melukis Obituari", artist: "Secret Hideaway", audioSrc: "Melukis Obituari - Secret Hideaway.mp3" },
+          { title: "Wherever the Wind Takes Us", artist: "Charmless Pals", audioSrc: "Wherever the Wind Takes Us - Charmless Pals.mp3" }
+        ]
+      },
+      "Tired": {
+        text: "Semangat! I know you tried your best today, now it's time to rest and recharge",
+        bgClass: "bg-tired",
+        stageColor: "rgba(59, 14, 89, 0.55)", 
+        image: "tired.jpg",
+        soundType: "tired",
+        playlistTitle: "HERE'S A TIRED SONG FOR YOU",
+        songs: [
+          { title: "Fool", artist: "Arteeich", audioSrc: "Fool - Arteeich.mp3" },
+          { title: "LuLazzu", artist: "Secret Hideaway", audioSrc: "LuLazzu - Secret Hideaway.mp3" },
+          { title: "Try Again", artist: "Secret Hideaway", audioSrc: "Try Again - Secret Hideaway.mp3" }
+        ]
+      },
+      "Nothing": {
+        text: "",          
+        bgClass: "bg-default",
+        stageColor: "",
+        image: "",
+        soundType: null,
+        songs: []
+      }
+    };
+
+    let model, webcam, currentClass = "", lastT = 0, ac;
+    let isLocked = false;
+    let isCameraStarted = false;
+    let isLoopRunning = false;
+    let currentAudioEl = null;
+
+    let detectedTimer = null;
+    let pendingClass = "";
+
+    const startPage = document.getElementById("startPage"),
+          scannerPage = document.getElementById("scannerPage"),
+          startBtn = document.getElementById("startBtn"),
+          backBtn = document.getElementById("backBtn"),
+          stage = document.getElementById("stage"), 
+          big = document.getElementById("big"),
+          pic = document.getElementById("pic"), 
+          hint = stage.querySelector(".hint"),
+          songList = document.getElementById("song-list"),
+          playlistHeader = document.getElementById("playlist-header"),
+          manualPlayBtn = document.getElementById("manualPlayBtn"),
+          resetBtn = document.getElementById("resetBtn"),
+          stopAudioBtn = document.getElementById("stopAudioBtn"),
+          holdTrack = document.getElementById("holdTrack"),
+          holdFill = document.getElementById("holdFill"),
+          labelEl = document.getElementById("label"),
+          debugHint = document.getElementById("debugHint");
+
+    function setMoodBackground(moodName) {
+      document.body.classList.remove("bg-default", "bg-happy", "bg-sad", "bg-tired");
+      if (moodName === "Happy") {
+        document.body.classList.add("bg-happy");
+      } else if (moodName === "Sad") {
+        document.body.classList.add("bg-sad");
+      } else if (moodName === "Tired") {
+        document.body.classList.add("bg-tired");
+      } else {
+        document.body.classList.add("bg-default");
+      }
+    }
+
+    function playSound(type){
+      try{ 
+        ac = ac || new (window.AudioContext||window.webkitAudioContext)();
+        const o = ac.createOscillator(), g = ac.createGain();
+        o.connect(g); g.connect(ac.destination);
+        const now = ac.currentTime;
+
+        if(type === "happy"){
+          o.type = "sine";
+          o.frequency.setValueAtTime(440, now);
+          o.frequency.exponentialRampToValueAtTime(880, now + 0.15);
+          g.gain.setValueAtTime(.0001, now);
+          g.gain.exponentialRampToValueAtTime(.2, now + 0.02);
+          g.gain.exponentialRampToValueAtTime(.0001, now + 0.3);
+          o.start(now); o.stop(now + 0.31);
+        } else if(type === "sad"){
+          o.type = "triangle";
+          o.frequency.setValueAtTime(330, now);
+          o.frequency.exponentialRampToValueAtTime(220, now + 0.4);
+          g.gain.setValueAtTime(.0001, now);
+          g.gain.exponentialRampToValueAtTime(.25, now + 0.05);
+          g.gain.exponentialRampToValueAtTime(.0001, now + 0.5);
+          o.start(now); o.stop(now + 0.51);
+        } else if(type === "tired"){
+          o.type = "sawtooth";
+          o.frequency.setValueAtTime(150, now);
+          g.gain.setValueAtTime(.0001, now);
+          g.gain.exponentialRampToValueAtTime(.15, now + 0.05);
+          g.gain.exponentialRampToValueAtTime(.0001, now + 0.4);
+          o.start(now); o.stop(now + 0.41);
+        }
+      }catch(e){}
+    }
+
+    // Mereset tampilan & status ke mode deteksi baru (dipakai saat lagu habis atau Retest)
+    function clearMoodOutputForNextScan() {
+      isLocked = false;
+      currentClass = "";
+      pendingClass = "";
+      currentAudioEl = null;
+      if (detectedTimer) clearTimeout(detectedTimer);
+      lastT = 0;
+
+      setMoodBackground("Nothing");
+
+      stage.style.background = "";
+      hint.hidden = false;
+      big.hidden = true;
+      pic.hidden = true;
+      playlistHeader.hidden = true;
+      songList.innerHTML = "";
+      resetBtn.hidden = true;
+      stopAudioBtn.hidden = true;
+      manualPlayBtn.hidden = true;
+      holdTrack.hidden = true;
+      holdFill.style.width = "0%";
+      debugHint.textContent = "";
+      labelEl.textContent = "running!";
+    }
+
+    function trigger(className){
+      const cfg = RESPONSES[className];
+      if(!cfg || !cfg.text || cfg.songs.length === 0) return;
+
+      isLocked = true; 
+      resetBtn.hidden = false; 
+      stopAudioBtn.hidden = false;
+      manualPlayBtn.hidden = true;
+      holdTrack.hidden = true;
+
+      setMoodBackground(className);
+
+      hint.hidden = true;
+      stage.style.background = cfg.stageColor;
+      
+      big.hidden = false;
+      big.textContent = cfg.text;
+
+      if(cfg.image){
+        pic.hidden = false;
+        pic.src = cfg.image;
+      } else {
+        pic.hidden = true;
+      }
+
+      playlistHeader.hidden = false;
+      playlistHeader.textContent = cfg.playlistTitle;
+      songList.innerHTML = "";
+      
+      const randomSong = cfg.songs[Math.floor(Math.random() * cfg.songs.length)];
+
+      songList.innerHTML = `
+        <div class="song-item active-song">
+          <div class="song-meta">
+            <p class="song-title">${randomSong.title}</p>
+            <p class="song-artist">${randomSong.artist}</p>
+          </div>
+          <span class="badge" id="songStatusBadge">Now Playing</span>
+          <audio class="mood-audio" hidden>
+            <source src="${randomSong.audioSrc}" type="audio/mpeg">
+            Browser kamu tidak mendukung pemutar audio HTML5.
+          </audio>
+        </div>
+      `;
+
+      if(cfg.soundType) playSound(cfg.soundType);
+
+      const audioElement = songList.querySelector('.mood-audio');
+      const statusBadge = document.getElementById('songStatusBadge');
+      currentAudioEl = audioElement;
+
+      if(audioElement){
+        audioElement.onerror = () => {
+          statusBadge.textContent = "File Error";
+          manualPlayBtn.hidden = true;
+        };
+
+        audioElement.play().then(() => {
+          statusBadge.textContent = "Now Playing";
+          manualPlayBtn.hidden = true;
+        }).catch(() => {
+          statusBadge.textContent = "Tap Play Lagu";
+          manualPlayBtn.hidden = false;
+        });
+
+        // Begitu lagu selesai diputar, langsung reset agar kamera siap deteksi mood baru
+        audioElement.onended = () => {
+          clearMoodOutputForNextScan();
+        };
+      }
+    }
+
+    function playCurrentSongManual() {
+      if (!currentAudioEl) return;
+      currentAudioEl.play().then(() => {
+        const statusBadge = document.getElementById('songStatusBadge');
+        if (statusBadge) statusBadge.textContent = "Now Playing";
+        manualPlayBtn.hidden = true;
+        stopAudioBtn.hidden = false;
+      }).catch(() => {
+        const statusBadge = document.getElementById('songStatusBadge');
+        if (statusBadge) statusBadge.textContent = "Gagal Memutar";
+      });
+    }
+
+    function stopMusic() {
+      const activeAudios = songList.querySelectorAll('.mood-audio');
+      activeAudios.forEach(audio => {
+        audio.pause();
+        audio.currentTime = 0;
+      });
+      stopAudioBtn.hidden = true;
+      if (currentAudioEl) manualPlayBtn.hidden = false;
+    }
+
+    function resetDetection() {
+      stopMusic();
+      clearMoodOutputForNextScan();
+    }
+
+    manualPlayBtn.onclick = playCurrentSongManual;
+    stopAudioBtn.onclick = stopMusic;
+    resetBtn.onclick = resetDetection;
+
+    startBtn.onclick = async () => {
+      startPage.classList.remove("active");
+      scannerPage.classList.add("active");
+      setMoodBackground("Nothing");
+
+      if (!isCameraStarted) {
+        await initCameraAndModel();
+      } else if (webcam && !isLoopRunning) {
+        await webcam.play();
+        isLoopRunning = true;
+        labelEl.textContent = "running!";
+        requestAnimationFrame(loop);
+      }
+    };
+
+    backBtn.onclick = async () => {
+      resetDetection();
+      isLoopRunning = false;
+      if (webcam && webcam.stop) {
+        await webcam.stop();
+      }
+      scannerPage.classList.remove("active");
+      startPage.classList.add("active");
+    };
+
+    async function initCameraAndModel(){
+      labelEl.textContent = "Please wait...";
+      debugHint.textContent = "";
+      try {
+        model = await tmImage.load(MODEL + "model.json", MODEL + "metadata.json");
+        webcam = new tmImage.Webcam(280, 280, true); 
+        await webcam.setup(); 
+        await webcam.play();
+        document.getElementById("cam").innerHTML = "";
+        document.getElementById("cam").appendChild(webcam.canvas);
+        isCameraStarted = true;
+        isLoopRunning = true;
+        labelEl.textContent = "running!";
+        requestAnimationFrame(loop);
+      } catch (err) {
+        labelEl.textContent = "Kamera gagal diakses";
+        debugHint.textContent = "Pastikan izin kamera aktif dan halaman dibuka lewat localhost / HTTPS.";
+      }
+    }
+
+    async function loop(){ 
+      if (!isLoopRunning || !webcam) return;
+      webcam.update(); 
+      await predict(); 
+      requestAnimationFrame(loop); 
+    }
+
+    async function predict(){
+      if(isLocked) return;
+
+      const preds = await model.predict(webcam.canvas);
+      let top = preds[0]; 
+      for(const p of preds) if(p.probability > top.probability) top = p;
+      
+      const now = Date.now();
+      const targetThreshold = (top.className === "Tired") ? TIRED_THRESHOLD : THRESHOLD;
+      const isConfident = (top.probability >= targetThreshold);
+      const detectedName = isConfident ? top.className : "Nothing";
+      const requiredHold = (detectedName === "Tired") ? TIRED_HOLD : HOLD_DURATION;
+
+      if (!isLocked) {
+        if (top.className === "Tired" && !isConfident) {
+          debugHint.textContent = `Tired terdeteksi ${(top.probability * 100).toFixed(0)}% (butuh ${(TIRED_THRESHOLD * 100).toFixed(0)}%)`;
+        } else if (!isConfident) {
+          debugHint.textContent = `Confidence di bawah batas (${(targetThreshold * 100).toFixed(0)}%)`;
+        } else {
+          debugHint.textContent = "";
+        }
+      }
+
+      if(detectedName !== "Nothing" && detectedName !== currentClass && now - lastT > COOLDOWN){
+        if(pendingClass !== detectedName) {
+          pendingClass = detectedName;
+          labelEl.textContent = `Hold ${pendingClass}...`;
+
+          holdTrack.hidden = false;
+          holdFill.style.transition = "none";
+          holdFill.style.width = "0%";
+          requestAnimationFrame(() => {
+            holdFill.style.transition = `width ${requiredHold}ms linear`;
+            holdFill.style.width = "100%";
+          });
+
+          if(detectedTimer) clearTimeout(detectedTimer);
+
+          detectedTimer = setTimeout(() => {
+            currentClass = pendingClass;
+            lastT = Date.now();
+            trigger(currentClass);
+          }, requiredHold);
+        }
+      } else if(detectedName === "Nothing" || (detectedName !== pendingClass && pendingClass !== "")) {
+        if(pendingClass !== "" && !isLocked) {
+          clearTimeout(detectedTimer);
+          pendingClass = "";
+          holdTrack.hidden = true;
+          holdFill.style.width = "0%";
+          labelEl.textContent = top.className + " - " + (top.probability * 100).toFixed(0) + "%";
+        }
+      }
+
+      if(!isLocked && pendingClass === "") {
+        labelEl.textContent = top.className + " - " + (top.probability * 100).toFixed(0) + "%";
+      }
+    }
+  </script>
+</body>
+</html>
